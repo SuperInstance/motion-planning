@@ -1,6 +1,10 @@
 //! Rapidly-exploring Random Trees (RRT) path planner.
 
-use crate::obstacle::{Obstacle, Point2D};
+use crate::obstacle::{path_collision_free, Obstacle, Point2D};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Largest `max_iterations` that [`RrtPlanner::plan`] accepts.
+pub const MAX_ITERATIONS: usize = 100_000;
 
 /// RRT planner configuration.
 #[derive(Debug, Clone)]
@@ -47,7 +51,12 @@ impl RrtPlanner {
         }
     }
 
-    /// Plan a path from start to goal, avoiding obstacles.
+    /// Plan a path from start to goal for a point robot, avoiding obstacles.
+    /// Every segment of a returned path, the last one included, is checked.
+    ///
+    /// `None` means no path was found, or the input cannot be checked: a
+    /// non-finite or blocked end, an invalid obstacle or bounds, a step size
+    /// that is not positive, or more than [`MAX_ITERATIONS`] iterations.
     pub fn plan(
         &mut self,
         start: Point2D,
@@ -56,6 +65,19 @@ impl RrtPlanner {
         bounds: (f64, f64, f64, f64),
     ) -> Option<Vec<Point2D>> {
         self.nodes.clear();
+        let finite = [bounds.0, bounds.1, bounds.2, bounds.3]
+            .iter()
+            .all(|v| v.is_finite());
+        if !finite
+            || bounds.0 > bounds.2
+            || bounds.1 > bounds.3
+            || !(self.config.step_size > 0.0 && self.config.step_size.is_finite())
+            || self.config.max_iterations > MAX_ITERATIONS
+            || !path_collision_free(&[start], obstacles)
+            || !path_collision_free(&[goal], obstacles)
+        {
+            return None;
+        }
         self.nodes.push(RrtNode {
             point: start,
             parent: None,
@@ -87,7 +109,9 @@ impl RrtPlanner {
                 });
 
                 // Check if goal reached
-                if new_point.distance_to(&goal) < self.config.goal_tolerance {
+                if new_point.distance_to(&goal) <= self.config.goal_tolerance
+                    && self.collision_free(new_point, goal, obstacles)
+                {
                     return Some(self.extract_path(idx, goal));
                 }
             }
@@ -119,17 +143,7 @@ impl RrtPlanner {
     }
 
     fn collision_free(&self, a: Point2D, b: Point2D, obstacles: &[Obstacle]) -> bool {
-        let steps = 10;
-        for i in 0..=steps {
-            let t = i as f64 / steps as f64;
-            let p = a.lerp(&b, t);
-            for obs in obstacles {
-                if obs.contains(&p) {
-                    return false;
-                }
-            }
-        }
-        true
+        !obstacles.iter().any(|obs| obs.intersects_segment(&a, &b))
     }
 
     fn extract_path(&self, goal_idx: usize, goal: Point2D) -> Vec<Point2D> {
@@ -151,36 +165,45 @@ impl RrtPlanner {
 }
 
 /// Simple deterministic PRNG (xorshift) for reproducibility in tests.
-static mut SEED: u64 = 12345;
+static SEED: AtomicU64 = AtomicU64::new(DEFAULT_SEED);
+const DEFAULT_SEED: u64 = 12345;
 
+fn xorshift(mut x: u64) -> u64 {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    x
+}
+
+/// A number in [0, 1].
 fn random_f64() -> f64 {
-    unsafe {
-        SEED ^= SEED << 13;
-        SEED ^= SEED >> 7;
-        SEED ^= SEED << 17;
-        (SEED as f64) / (u64::MAX as f64)
-    }
+    let (Ok(old) | Err(old)) =
+        SEED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |x| Some(xorshift(x)));
+    xorshift(old) as f64 / u64::MAX as f64
 }
 
-/// Reset the RNG seed (for testing).
+/// Reset the RNG seed (for testing). Zero selects the default seed.
+///
+/// The generator is shared by all planners and threads, so a run repeats only
+/// if nothing else is planning at the same time.
 pub fn reset_seed(seed: u64) {
-    unsafe {
-        SEED = seed;
-    }
+    let seed = if seed == 0 { DEFAULT_SEED } else { seed };
+    SEED.store(seed, Ordering::Relaxed);
 }
 
-/// Smooth a path by shortcutting.
+/// Most shortcut attempts [`smooth_path`] makes.
+pub const MAX_SMOOTHING: usize = 100_000;
+
+/// Smooth a path by shortcutting. Each shortcut is collision checked. The input
+/// path is not: check it with [`path_collision_free`].
 pub fn smooth_path(path: &[Point2D], obstacles: &[Obstacle], iterations: usize) -> Vec<Point2D> {
-    if path.len() <= 2 {
-        return path.to_vec();
-    }
     let mut smoothed = path.to_vec();
-    for _ in 0..iterations {
+    for _ in 0..iterations.min(MAX_SMOOTHING) {
         if smoothed.len() <= 2 {
             break;
         }
-        let i = (random_f64() * (smoothed.len() - 1) as f64) as usize;
-        let j = (random_f64() * (smoothed.len() - 1) as f64) as usize;
+        let pick = || ((random_f64() * smoothed.len() as f64) as usize).min(smoothed.len() - 1);
+        let (i, j) = (pick(), pick());
         let (a, b) = if i < j { (i, j) } else { (j, i) };
         if b - a <= 1 {
             continue;

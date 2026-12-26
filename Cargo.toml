@@ -1,6 +1,6 @@
 [package]
 name = "robo-motion-planning"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Motion planning algorithms: RRT, potential fields, and A* path planning in 2D"
 license = "MIT"
@@ -8,5 +8,6 @@ repository = "https://github.com/SuperInstance/motion-planning"
 keywords = ["motion", "planning", "rrt", "astar", "robotics"]
 categories = ["science::robotics", "algorithms"]
 readme = "README.md"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/", ".github/"]
 
 [dependencies]

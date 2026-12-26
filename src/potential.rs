@@ -1,6 +1,9 @@
 //! Artificial potential field path planning.
 
-use crate::obstacle::{Obstacle, Point2D};
+use crate::obstacle::{path_collision_free, Obstacle, Point2D};
+
+/// Largest `max_iterations` that [`PotentialFieldPlanner::plan`] accepts.
+pub const MAX_STEPS: usize = 1_000_000;
 
 /// Potential field planner configuration.
 #[derive(Debug, Clone)]
@@ -42,33 +45,59 @@ impl PotentialFieldPlanner {
         Self { config }
     }
 
-    /// Plan a path using gradient descent on the potential field.
+    /// Plan a path using gradient descent on the potential field, for a point
+    /// robot. Every step is collision checked.
+    ///
+    /// `None` means no path was found (for example a local minimum or a step
+    /// into an obstacle), or the input cannot be checked.
     pub fn plan(
         &self,
         start: Point2D,
         goal: Point2D,
         obstacles: &[Obstacle],
     ) -> Option<Vec<Point2D>> {
+        let c = &self.config;
+        let numbers = [
+            c.k_att,
+            c.k_rep,
+            c.influence_distance,
+            c.step_size,
+            c.goal_tolerance,
+        ];
+        if !numbers.iter().all(|v| v.is_finite())
+            || c.step_size <= 0.0
+            || c.max_iterations > MAX_STEPS
+            || !path_collision_free(&[start], obstacles)
+            || !path_collision_free(&[goal], obstacles)
+        {
+            return None;
+        }
+        let clear =
+            |a: &Point2D, b: &Point2D| !obstacles.iter().any(|o| o.intersects_segment(a, b));
         let mut path = vec![start];
         let mut current = start;
 
         for _ in 0..self.config.max_iterations {
-            if current.distance_to(&goal) < self.config.goal_tolerance {
+            if current.distance_to(&goal) <= self.config.goal_tolerance && clear(&current, &goal) {
                 path.push(goal);
                 return Some(path);
             }
 
             let force = self.total_force(&current, &goal, obstacles);
             let norm = (force.0.powi(2) + force.1.powi(2)).sqrt();
-            if norm < 1e-9 {
+            if !norm.is_finite() || norm < 1e-9 {
                 // Stuck in local minimum
                 return None;
             }
 
-            current = Point2D::new(
+            let next = Point2D::new(
                 current.x + self.config.step_size * force.0 / norm,
                 current.y + self.config.step_size * force.1 / norm,
             );
+            if !clear(&current, &next) {
+                return None;
+            }
+            current = next;
             path.push(current);
         }
         None
@@ -98,10 +127,10 @@ impl PotentialFieldPlanner {
         let dist = (dx.powi(2) + dy.powi(2)).sqrt();
 
         if dist < 1.0 {
-            // Conic (linear) potential near goal
+            // Quadratic potential near the goal
             (self.config.k_att * dx, self.config.k_att * dy)
         } else {
-            // Quadratic potential far from goal
+            // Conic potential far from the goal: unit direction
             (self.config.k_att * dx / dist, self.config.k_att * dy / dist)
         }
     }
@@ -128,7 +157,13 @@ impl PotentialFieldPlanner {
     /// Evaluate the potential at a point.
     pub fn potential(&self, point: &Point2D, goal: &Point2D, obstacles: &[Obstacle]) -> f64 {
         let dist_goal = point.distance_to(goal);
-        let u_att = 0.5 * self.config.k_att * dist_goal.powi(2);
+        // Continuous at distance 1, and its gradient matches `attractive_force`.
+        let u_att = self.config.k_att
+            * if dist_goal < 1.0 {
+                0.5 * dist_goal * dist_goal
+            } else {
+                dist_goal - 0.5
+            };
 
         let mut u_rep = 0.0;
         for obs in obstacles {
@@ -150,7 +185,7 @@ fn nearest_point_on_obstacle(point: &Point2D, obstacle: &Obstacle) -> (Point2D, 
             let dy = point.y - center.y;
             let dist = (dx.powi(2) + dy.powi(2)).sqrt();
             if dist < 1e-9 {
-                return (*center, *radius);
+                return (*center, 0.0);
             }
             let nearest =
                 Point2D::new(center.x + radius * dx / dist, center.y + radius * dy / dist);
@@ -160,19 +195,8 @@ fn nearest_point_on_obstacle(point: &Point2D, obstacle: &Obstacle) -> (Point2D, 
             let nx = point.x.clamp(min.x, max.x);
             let ny = point.y.clamp(min.y, max.y);
             let nearest = Point2D::new(nx, ny);
-            // Check if point is inside
-            let inside = point.x > min.x && point.x < max.x && point.y > min.y && point.y < max.y;
-            if inside {
-                // Distance to nearest edge
-                let d_left = point.x - min.x;
-                let d_right = max.x - point.x;
-                let d_bottom = point.y - min.y;
-                let d_top = max.y - point.y;
-                let _d = d_left.min(d_right).min(d_bottom).min(d_top);
-                (nearest, 0.0)
-            } else {
-                (nearest, point.distance_to(&nearest))
-            }
+            // Inside, the nearest point is the point itself, at distance 0.
+            (nearest, point.distance_to(&nearest))
         }
     }
 }
@@ -253,7 +277,7 @@ mod tests {
             min: Point2D::new(-2.0, -0.5),
             max: Point2D::new(2.0, 0.0),
         }];
-        let result = planner.plan(Point2D::new(0.0, 1.0), Point2D::new(0.0, -1.0), &obs);
+        let _result = planner.plan(Point2D::new(0.0, 1.0), Point2D::new(0.0, -1.0), &obs);
         // May get stuck — potential field limitation
         // This test just verifies it doesn't panic
     }
