@@ -41,13 +41,25 @@ pub struct RrtPlanner {
 
 impl RrtPlanner {
     pub fn new(config: RrtConfig) -> Self {
-        Self { config, nodes: Vec::new() }
+        Self {
+            config,
+            nodes: Vec::new(),
+        }
     }
 
     /// Plan a path from start to goal, avoiding obstacles.
-    pub fn plan(&mut self, start: Point2D, goal: Point2D, obstacles: &[Obstacle], bounds: (f64, f64, f64, f64)) -> Option<Vec<Point2D>> {
+    pub fn plan(
+        &mut self,
+        start: Point2D,
+        goal: Point2D,
+        obstacles: &[Obstacle],
+        bounds: (f64, f64, f64, f64),
+    ) -> Option<Vec<Point2D>> {
         self.nodes.clear();
-        self.nodes.push(RrtNode { point: start, parent: None });
+        self.nodes.push(RrtNode {
+            point: start,
+            parent: None,
+        });
 
         for _ in 0..self.config.max_iterations {
             // Sample random point (with goal bias)
@@ -69,7 +81,10 @@ impl RrtPlanner {
             // Check collision
             if self.collision_free(self.nodes[nearest_idx].point, new_point, obstacles) {
                 let idx = self.nodes.len();
-                self.nodes.push(RrtNode { point: new_point, parent: Some(nearest_idx) });
+                self.nodes.push(RrtNode {
+                    point: new_point,
+                    parent: Some(nearest_idx),
+                });
 
                 // Check if goal reached
                 if new_point.distance_to(&goal) < self.config.goal_tolerance {
@@ -149,7 +164,9 @@ fn random_f64() -> f64 {
 
 /// Reset the RNG seed (for testing).
 pub fn reset_seed(seed: u64) {
-    unsafe { SEED = seed; }
+    unsafe {
+        SEED = seed;
+    }
 }
 
 /// Smooth a path by shortcutting.
@@ -159,13 +176,19 @@ pub fn smooth_path(path: &[Point2D], obstacles: &[Obstacle], iterations: usize) 
     }
     let mut smoothed = path.to_vec();
     for _ in 0..iterations {
-        if smoothed.len() <= 2 { break; }
+        if smoothed.len() <= 2 {
+            break;
+        }
         let i = (random_f64() * (smoothed.len() - 1) as f64) as usize;
         let j = (random_f64() * (smoothed.len() - 1) as f64) as usize;
         let (a, b) = if i < j { (i, j) } else { (j, i) };
-        if b - a <= 1 { continue; }
+        if b - a <= 1 {
+            continue;
+        }
         // Check if direct connection is collision-free
-        let collision = obstacles.iter().any(|obs| obs.intersects_segment(&smoothed[a], &smoothed[b]));
+        let collision = obstacles
+            .iter()
+            .any(|obs| obs.intersects_segment(&smoothed[a], &smoothed[b]));
         if !collision {
             smoothed.drain(a + 1..b);
         }
@@ -180,7 +203,11 @@ mod tests {
     #[test]
     fn test_rrt_no_obstacles() {
         reset_seed(42);
-        let mut rrt = RrtPlanner::new(RrtConfig { max_iterations: 1000, goal_tolerance: 0.5, ..Default::default() });
+        let mut rrt = RrtPlanner::new(RrtConfig {
+            max_iterations: 1000,
+            goal_tolerance: 0.5,
+            ..Default::default()
+        });
         let path = rrt.plan(
             Point2D::new(0.0, 0.0),
             Point2D::new(5.0, 5.0),
@@ -195,8 +222,16 @@ mod tests {
     #[test]
     fn test_rrt_with_obstacle() {
         reset_seed(42);
-        let mut rrt = RrtPlanner::new(RrtConfig { max_iterations: 5000, step_size: 0.3, goal_tolerance: 0.5, ..Default::default() });
-        let obs = Obstacle::Circle { center: Point2D::new(2.5, 2.5), radius: 1.0 };
+        let mut rrt = RrtPlanner::new(RrtConfig {
+            max_iterations: 5000,
+            step_size: 0.3,
+            goal_tolerance: 0.5,
+            ..Default::default()
+        });
+        let obs = Obstacle::Circle {
+            center: Point2D::new(2.5, 2.5),
+            radius: 1.0,
+        };
         let path = rrt.plan(
             Point2D::new(0.0, 0.0),
             Point2D::new(5.0, 5.0),
@@ -205,9 +240,13 @@ mod tests {
         );
         assert!(path.is_some());
         if let Some(p) = path {
-            assert!(crate::obstacle::path_collision_free(&p, &[
-                Obstacle::Circle { center: Point2D::new(2.5, 2.5), radius: 1.0 }
-            ]));
+            assert!(crate::obstacle::path_collision_free(
+                &p,
+                &[Obstacle::Circle {
+                    center: Point2D::new(2.5, 2.5),
+                    radius: 1.0
+                }]
+            ));
         }
     }
 
@@ -215,7 +254,10 @@ mod tests {
     fn test_rrt_blocked() {
         // Wall between start and goal
         reset_seed(42);
-        let mut rrt = RrtPlanner::new(RrtConfig { max_iterations: 500, ..Default::default() });
+        let mut rrt = RrtPlanner::new(RrtConfig {
+            max_iterations: 500,
+            ..Default::default()
+        });
         let obs = Obstacle::Rect {
             min: Point2D::new(-10.0, -10.0),
             max: Point2D::new(10.0, 10.0),
@@ -233,7 +275,10 @@ mod tests {
     #[test]
     fn test_rrt_node_count() {
         reset_seed(42);
-        let mut rrt = RrtPlanner::new(RrtConfig { max_iterations: 100, ..Default::default() });
+        let mut rrt = RrtPlanner::new(RrtConfig {
+            max_iterations: 100,
+            ..Default::default()
+        });
         let _ = rrt.plan(
             Point2D::new(0.0, 0.0),
             Point2D::new(5.0, 5.0),
@@ -262,7 +307,11 @@ mod tests {
     #[test]
     fn test_rrt_goal_bias() {
         reset_seed(42);
-        let config = RrtConfig { goal_bias: 1.0, max_iterations: 100, ..Default::default() };
+        let config = RrtConfig {
+            goal_bias: 1.0,
+            max_iterations: 100,
+            ..Default::default()
+        };
         let mut rrt = RrtPlanner::new(config);
         let path = rrt.plan(
             Point2D::new(0.0, 0.0),

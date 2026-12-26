@@ -27,7 +27,9 @@ impl Trajectory {
 
     /// Total duration.
     pub fn duration(&self) -> f64 {
-        if self.points.len() < 2 { return 0.0; }
+        if self.points.len() < 2 {
+            return 0.0;
+        }
         self.points.last().unwrap().time - self.points.first().unwrap().time
     }
 
@@ -42,14 +44,22 @@ impl Trajectory {
 
     /// Interpolate position at given time.
     pub fn interpolate(&self, t: f64) -> Option<Point2D> {
-        if self.points.is_empty() { return None; }
-        if t <= self.points[0].time { return Some(self.points[0].position); }
-        if t >= self.points.last().unwrap().time { return Some(self.points.last().unwrap().position); }
+        if self.points.is_empty() {
+            return None;
+        }
+        if t <= self.points[0].time {
+            return Some(self.points[0].position);
+        }
+        if t >= self.points.last().unwrap().time {
+            return Some(self.points.last().unwrap().position);
+        }
 
         for w in self.points.windows(2) {
             if t >= w[0].time && t <= w[1].time {
                 let dt = w[1].time - w[0].time;
-                if dt < 1e-12 { return Some(w[0].position); }
+                if dt < 1e-12 {
+                    return Some(w[0].position);
+                }
                 let alpha = (t - w[0].time) / dt;
                 return Some(w[0].position.lerp(&w[1].position, alpha));
             }
@@ -71,7 +81,9 @@ impl Trajectory {
 
     /// Resample trajectory at uniform time intervals.
     pub fn resample(&self, dt: f64) -> Trajectory {
-        if self.points.is_empty() { return Trajectory::new(); }
+        if self.points.is_empty() {
+            return Trajectory::new();
+        }
         let t_start = self.points[0].time;
         let t_end = self.points.last().unwrap().time;
         let mut resampled = Trajectory::new();
@@ -97,17 +109,19 @@ pub fn linear_trajectory(start: Point2D, end: Point2D, duration: f64, steps: usi
 }
 
 /// Generate a trapezoidal velocity profile trajectory.
-pub fn trapezoidal_trajectory(start: Point2D, end: Point2D, max_vel: f64, accel: f64) -> Trajectory {
+pub fn trapezoidal_trajectory(
+    start: Point2D,
+    end: Point2D,
+    max_vel: f64,
+    accel: f64,
+) -> Trajectory {
     let dist = start.distance_to(&end);
     if dist < 1e-9 {
         let mut traj = Trajectory::new();
         traj.add_point(start, 0.0);
         return traj;
     }
-    let direction = Point2D::new(
-        (end.x - start.x) / dist,
-        (end.y - start.y) / dist,
-    );
+    let direction = Point2D::new((end.x - start.x) / dist, (end.y - start.y) / dist);
 
     let t_accel = max_vel / accel;
     let d_accel = 0.5 * accel * t_accel * t_accel;
@@ -141,14 +155,22 @@ pub fn trapezoidal_trajectory(start: Point2D, end: Point2D, max_vel: f64, accel:
     traj
 }
 
-fn compute_distance_trapezoid(t: f64, t_accel: f64, t_cruise: f64, accel: f64, max_vel: f64, _d_accel: f64) -> f64 {
+fn compute_distance_trapezoid(
+    t: f64,
+    t_accel: f64,
+    t_cruise: f64,
+    accel: f64,
+    max_vel: f64,
+    _d_accel: f64,
+) -> f64 {
     if t <= t_accel {
         0.5 * accel * t * t
     } else if t <= t_accel + t_cruise {
         0.5 * accel * t_accel * t_accel + max_vel * (t - t_accel)
     } else {
         let t_dec = t - t_accel - t_cruise;
-        0.5 * accel * t_accel * t_accel + max_vel * t_cruise + max_vel * t_dec - 0.5 * accel * t_dec * t_dec
+        0.5 * accel * t_accel * t_accel + max_vel * t_cruise + max_vel * t_dec
+            - 0.5 * accel * t_dec * t_dec
     }
 }
 
@@ -190,12 +212,8 @@ mod tests {
 
     #[test]
     fn test_trapezoidal_trajectory() {
-        let traj = trapezoidal_trajectory(
-            Point2D::new(0.0, 0.0),
-            Point2D::new(10.0, 0.0),
-            5.0,
-            10.0,
-        );
+        let traj =
+            trapezoidal_trajectory(Point2D::new(0.0, 0.0), Point2D::new(10.0, 0.0), 5.0, 10.0);
         assert!(traj.points.len() > 2);
         // First and last points should be near start/end
         assert!(traj.points.first().unwrap().position.x.abs() < 1.0);

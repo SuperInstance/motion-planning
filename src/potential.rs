@@ -43,7 +43,12 @@ impl PotentialFieldPlanner {
     }
 
     /// Plan a path using gradient descent on the potential field.
-    pub fn plan(&self, start: Point2D, goal: Point2D, obstacles: &[Obstacle]) -> Option<Vec<Point2D>> {
+    pub fn plan(
+        &self,
+        start: Point2D,
+        goal: Point2D,
+        obstacles: &[Obstacle],
+    ) -> Option<Vec<Point2D>> {
         let mut path = vec![start];
         let mut current = start;
 
@@ -70,7 +75,12 @@ impl PotentialFieldPlanner {
     }
 
     /// Compute the total force at a point.
-    pub fn total_force(&self, point: &Point2D, goal: &Point2D, obstacles: &[Obstacle]) -> (f64, f64) {
+    pub fn total_force(
+        &self,
+        point: &Point2D,
+        goal: &Point2D,
+        obstacles: &[Obstacle],
+    ) -> (f64, f64) {
         let (ax, ay) = self.attractive_force(point, goal);
         let (mut rx, mut ry) = (0.0, 0.0);
         for obs in obstacles {
@@ -104,7 +114,8 @@ impl PotentialFieldPlanner {
             return (0.0, 0.0);
         }
 
-        let repulsive_mag = self.config.k_rep * (1.0 / dist - 1.0 / self.config.influence_distance) / (dist * dist);
+        let repulsive_mag =
+            self.config.k_rep * (1.0 / dist - 1.0 / self.config.influence_distance) / (dist * dist);
         let dx = point.x - nearest.x;
         let dy = point.y - nearest.y;
         let norm = (dx.powi(2) + dy.powi(2)).sqrt();
@@ -123,7 +134,9 @@ impl PotentialFieldPlanner {
         for obs in obstacles {
             let (_, dist) = nearest_point_on_obstacle(point, obs);
             if dist < self.config.influence_distance {
-                u_rep += 0.5 * self.config.k_rep * (1.0 / dist - 1.0 / self.config.influence_distance).powi(2);
+                u_rep += 0.5
+                    * self.config.k_rep
+                    * (1.0 / dist - 1.0 / self.config.influence_distance).powi(2);
             }
         }
         u_att + u_rep
@@ -139,10 +152,8 @@ fn nearest_point_on_obstacle(point: &Point2D, obstacle: &Obstacle) -> (Point2D, 
             if dist < 1e-9 {
                 return (*center, *radius);
             }
-            let nearest = Point2D::new(
-                center.x + radius * dx / dist,
-                center.y + radius * dy / dist,
-            );
+            let nearest =
+                Point2D::new(center.x + radius * dx / dist, center.y + radius * dy / dist);
             (nearest, (dist - radius).max(0.0))
         }
         Obstacle::Rect { min, max } => {
@@ -173,11 +184,7 @@ mod tests {
     #[test]
     fn test_potential_no_obstacles() {
         let planner = PotentialFieldPlanner::new(PotentialFieldConfig::default());
-        let path = planner.plan(
-            Point2D::new(0.0, 0.0),
-            Point2D::new(3.0, 0.0),
-            &[],
-        );
+        let path = planner.plan(Point2D::new(0.0, 0.0), Point2D::new(3.0, 0.0), &[]);
         assert!(path.is_some());
         let p = path.unwrap();
         assert!((p.last().unwrap().x - 3.0).abs() < 0.5);
@@ -190,16 +197,18 @@ mod tests {
             influence_distance: 2.0,
             ..Default::default()
         });
-        let obs = Obstacle::Circle { center: Point2D::new(1.5, 0.0), radius: 0.5 };
-        let path = planner.plan(
-            Point2D::new(0.0, 0.0),
-            Point2D::new(3.0, 0.0),
-            &[obs],
-        );
+        let obs = Obstacle::Circle {
+            center: Point2D::new(1.5, 0.0),
+            radius: 0.5,
+        };
+        let path = planner.plan(Point2D::new(0.0, 0.0), Point2D::new(3.0, 0.0), &[obs]);
         if let Some(p) = path {
             // Path should not go through obstacle
             for pt in &p {
-                assert!(pt.distance_to(&Point2D::new(1.5, 0.0)) > 0.4, "point inside obstacle");
+                assert!(
+                    pt.distance_to(&Point2D::new(1.5, 0.0)) > 0.4,
+                    "point inside obstacle"
+                );
             }
         }
     }
@@ -215,7 +224,10 @@ mod tests {
     #[test]
     fn test_repulsive_force() {
         let planner = PotentialFieldPlanner::new(PotentialFieldConfig::default());
-        let obs = Obstacle::Circle { center: Point2D::new(0.5, 0.0), radius: 0.3 };
+        let obs = Obstacle::Circle {
+            center: Point2D::new(0.5, 0.0),
+            radius: 0.3,
+        };
         let (fx, _fy) = planner.repulsive_force(&Point2D::new(0.0, 0.0), &obs);
         // Should push away from obstacle (negative x direction or positive)
         assert!(fx != 0.0);
@@ -237,14 +249,11 @@ mod tests {
             ..Default::default()
         });
         // U-shaped obstacle trap
-        let obs = vec![
-            Obstacle::Rect { min: Point2D::new(-2.0, -0.5), max: Point2D::new(2.0, 0.0) },
-        ];
-        let result = planner.plan(
-            Point2D::new(0.0, 1.0),
-            Point2D::new(0.0, -1.0),
-            &obs,
-        );
+        let obs = vec![Obstacle::Rect {
+            min: Point2D::new(-2.0, -0.5),
+            max: Point2D::new(2.0, 0.0),
+        }];
+        let result = planner.plan(Point2D::new(0.0, 1.0), Point2D::new(0.0, -1.0), &obs);
         // May get stuck — potential field limitation
         // This test just verifies it doesn't panic
     }

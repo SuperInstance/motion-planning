@@ -74,20 +74,36 @@ impl Grid {
     /// Get 4-connected neighbors.
     pub fn neighbors4(&self, x: usize, y: usize) -> Vec<(usize, usize)> {
         let mut n = Vec::new();
-        if x > 0 && self.get(x - 1, y) == Cell::Free { n.push((x - 1, y)); }
-        if x + 1 < self.width && self.get(x + 1, y) == Cell::Free { n.push((x + 1, y)); }
-        if y > 0 && self.get(x, y - 1) == Cell::Free { n.push((x, y - 1)); }
-        if y + 1 < self.height && self.get(x, y + 1) == Cell::Free { n.push((x, y + 1)); }
+        if x > 0 && self.get(x - 1, y) == Cell::Free {
+            n.push((x - 1, y));
+        }
+        if x + 1 < self.width && self.get(x + 1, y) == Cell::Free {
+            n.push((x + 1, y));
+        }
+        if y > 0 && self.get(x, y - 1) == Cell::Free {
+            n.push((x, y - 1));
+        }
+        if y + 1 < self.height && self.get(x, y + 1) == Cell::Free {
+            n.push((x, y + 1));
+        }
         n
     }
 
     /// Get 8-connected neighbors.
     pub fn neighbors8(&self, x: usize, y: usize) -> Vec<(usize, usize)> {
         let mut n = self.neighbors4(x, y);
-        if x > 0 && y > 0 && self.get(x - 1, y - 1) == Cell::Free { n.push((x - 1, y - 1)); }
-        if x + 1 < self.width && y > 0 && self.get(x + 1, y - 1) == Cell::Free { n.push((x + 1, y - 1)); }
-        if x > 0 && y + 1 < self.height && self.get(x - 1, y + 1) == Cell::Free { n.push((x - 1, y + 1)); }
-        if x + 1 < self.width && y + 1 < self.height && self.get(x + 1, y + 1) == Cell::Free { n.push((x + 1, y + 1)); }
+        if x > 0 && y > 0 && self.get(x - 1, y - 1) == Cell::Free {
+            n.push((x - 1, y - 1));
+        }
+        if x + 1 < self.width && y > 0 && self.get(x + 1, y - 1) == Cell::Free {
+            n.push((x + 1, y - 1));
+        }
+        if x > 0 && y + 1 < self.height && self.get(x - 1, y + 1) == Cell::Free {
+            n.push((x - 1, y + 1));
+        }
+        if x + 1 < self.width && y + 1 < self.height && self.get(x + 1, y + 1) == Cell::Free {
+            n.push((x + 1, y + 1));
+        }
         n
     }
 }
@@ -103,8 +119,14 @@ impl AStarPlanner {
     }
 
     /// Find path on grid from start to goal (in grid coordinates).
-    pub fn plan(&self, grid: &Grid, start: (usize, usize), goal: (usize, usize)) -> Option<Vec<(usize, usize)>> {
-        if grid.get(start.0, start.1) == Cell::Blocked || grid.get(goal.0, goal.1) == Cell::Blocked {
+    pub fn plan(
+        &self,
+        grid: &Grid,
+        start: (usize, usize),
+        goal: (usize, usize),
+    ) -> Option<Vec<(usize, usize)>> {
+        if grid.get(start.0, start.1) == Cell::Blocked || grid.get(goal.0, goal.1) == Cell::Blocked
+        {
             return None;
         }
 
@@ -122,7 +144,10 @@ impl AStarPlanner {
         // Open set as simple vector (not optimal but correct)
         let mut open = vec![si];
 
-        while let Some(&current) = open.iter().min_by(|&&a, &&b| f_score[a].partial_cmp(&f_score[b]).unwrap()) {
+        while let Some(&current) = open
+            .iter()
+            .min_by(|&&a, &&b| f_score[a].partial_cmp(&f_score[b]).unwrap())
+        {
             let cx = current % grid.width;
             let cy = current / grid.width;
 
@@ -141,9 +166,15 @@ impl AStarPlanner {
 
             for (nx, ny) in neighbors {
                 let ni = idx(nx, ny);
-                if closed[ni] { continue; }
+                if closed[ni] {
+                    continue;
+                }
 
-                let move_cost = if nx != cx && ny != cy { std::f64::consts::SQRT_2 } else { 1.0 };
+                let move_cost = if nx != cx && ny != cy {
+                    std::f64::consts::SQRT_2
+                } else {
+                    1.0
+                };
                 let tentative = g_score[current] + move_cost;
 
                 if tentative < g_score[ni] {
@@ -164,7 +195,9 @@ impl AStarPlanner {
         let sg = grid.world_to_grid(start);
         let gg = grid.world_to_grid(goal);
         self.plan(grid, sg, gg).map(|path| {
-            path.iter().map(|&(x, y)| grid.grid_to_world(x, y)).collect()
+            path.iter()
+                .map(|&(x, y)| grid.grid_to_world(x, y))
+                .collect()
         })
     }
 }
@@ -241,7 +274,10 @@ mod tests {
     #[test]
     fn test_grid_obstacle_addition() {
         let mut grid = Grid::new(20, 20, 0.5, Point2D::new(0.0, 0.0));
-        let obs = Obstacle::Circle { center: Point2D::new(5.0, 5.0), radius: 2.0 };
+        let obs = Obstacle::Circle {
+            center: Point2D::new(5.0, 5.0),
+            radius: 2.0,
+        };
         grid.add_obstacles(&[obs]);
         // Center should be blocked
         let (cx, cy) = grid.world_to_grid(&Point2D::new(5.0, 5.0));

@@ -37,12 +37,8 @@ impl Obstacle {
     /// Check if a point is inside the obstacle.
     pub fn contains(&self, p: &Point2D) -> bool {
         match self {
-            Obstacle::Circle { center, radius } => {
-                center.distance_to(p) < *radius
-            }
-            Obstacle::Rect { min, max } => {
-                p.x > min.x && p.x < max.x && p.y > min.y && p.y < max.y
-            }
+            Obstacle::Circle { center, radius } => center.distance_to(p) < *radius,
+            Obstacle::Rect { min, max } => p.x > min.x && p.x < max.x && p.y > min.y && p.y < max.y,
         }
     }
 
