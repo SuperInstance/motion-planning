@@ -177,8 +177,14 @@ fn xorshift(mut x: u64) -> u64 {
 
 /// A number in [0, 1].
 fn random_f64() -> f64 {
-    let (Ok(old) | Err(old)) =
-        SEED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |x| Some(xorshift(x)));
+    // A plain compare-and-swap loop: `fetch_update` is deprecated on newer
+    // compilers and its replacement does not exist on older ones.
+    let mut old = SEED.load(Ordering::Relaxed);
+    while let Err(now) =
+        SEED.compare_exchange_weak(old, xorshift(old), Ordering::Relaxed, Ordering::Relaxed)
+    {
+        old = now;
+    }
     xorshift(old) as f64 / u64::MAX as f64
 }
 
