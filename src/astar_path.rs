@@ -1,6 +1,11 @@
 //! A* path planning on a 2D grid.
 
 use crate::obstacle::{Obstacle, Point2D};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// Largest number of cells in a [`Grid`].
+pub const MAX_CELLS: usize = 4_000_000;
 
 /// Grid cell.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,34 +24,62 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// Create a new grid.
-    pub fn new(width: usize, height: usize, resolution: f64, origin: Point2D) -> Self {
-        Self {
+    /// Create a new grid. Needs 1 to [`MAX_CELLS`] cells, a positive finite
+    /// resolution and a finite origin.
+    pub fn new(
+        width: usize,
+        height: usize,
+        resolution: f64,
+        origin: Point2D,
+    ) -> Result<Self, String> {
+        let cells = width
+            .checked_mul(height)
+            .filter(|&n| n > 0 && n <= MAX_CELLS)
+            .ok_or_else(|| format!("grid must have 1 to {MAX_CELLS} cells"))?;
+        if !(resolution.is_finite() && resolution > 0.0 && origin.is_finite()) {
+            return Err("resolution must be positive and origin finite".to_string());
+        }
+        Ok(Self {
             width,
             height,
             resolution,
             origin,
-            cells: vec![Cell::Free; width * height],
-        }
+            cells: vec![Cell::Free; cells],
+        })
     }
 
-    /// Get cell at grid coordinates.
+    /// Get cell at grid coordinates. Off the grid is `Blocked`.
     pub fn get(&self, x: usize, y: usize) -> Cell {
-        self.cells[y * self.width + x]
+        if x < self.width && y < self.height {
+            self.cells
+                .get(y * self.width + x)
+                .copied()
+                .unwrap_or(Cell::Blocked)
+        } else {
+            Cell::Blocked
+        }
     }
 
     /// Set cell at grid coordinates.
     pub fn set(&mut self, x: usize, y: usize, cell: Cell) {
         if x < self.width && y < self.height {
-            self.cells[y * self.width + x] = cell;
+            if let Some(c) = self.cells.get_mut(y * self.width + x) {
+                *c = cell;
+            }
         }
     }
 
-    /// Convert world coordinates to grid coordinates.
-    pub fn world_to_grid(&self, p: &Point2D) -> (usize, usize) {
-        let gx = ((p.x - self.origin.x) / self.resolution) as usize;
-        let gy = ((p.y - self.origin.y) / self.resolution) as usize;
-        (gx.min(self.width - 1), gy.min(self.height - 1))
+    /// Convert world coordinates to grid coordinates. `None` if off the grid.
+    pub fn world_to_grid(&self, p: &Point2D) -> Option<(usize, usize)> {
+        let axis = |v: f64, origin: f64, n: usize| {
+            let g = (v - origin) / self.resolution;
+            // The far edge belongs to the last cell.
+            (g >= 0.0 && g <= n as f64 && n > 0).then(|| (g as usize).min(n - 1))
+        };
+        Some((
+            axis(p.x, self.origin.x, self.width)?,
+            axis(p.y, self.origin.y, self.height)?,
+        ))
     }
 
     /// Convert grid coordinates to world coordinates.
@@ -57,15 +90,29 @@ impl Grid {
         )
     }
 
-    /// Add obstacles to the grid.
+    /// Block every cell that an obstacle touches anywhere, not only at its
+    /// center. An invalid obstacle blocks the whole grid.
     pub fn add_obstacles(&mut self, obstacles: &[Obstacle]) {
         for y in 0..self.height {
             for x in 0..self.width {
-                let world = self.grid_to_world(x, y);
-                for obs in obstacles {
-                    if obs.contains(&world) {
-                        self.set(x, y, Cell::Blocked);
+                let edge = |i: usize, origin: f64| origin + i as f64 * self.resolution;
+                let min = Point2D::new(edge(x, self.origin.x), edge(y, self.origin.y));
+                let max = Point2D::new(edge(x + 1, self.origin.x), edge(y + 1, self.origin.y));
+                let touched = obstacles.iter().any(|obs| match obs {
+                    _ if !obs.is_valid() => true,
+                    Obstacle::Circle { center, radius } => {
+                        let near = Point2D::new(
+                            center.x.max(min.x).min(max.x),
+                            center.y.max(min.y).min(max.y),
+                        );
+                        center.distance_to(&near) <= *radius
                     }
+                    Obstacle::Rect { min: lo, max: hi } => {
+                        lo.x <= max.x && hi.x >= min.x && lo.y <= max.y && hi.y >= min.y
+                    }
+                });
+                if touched {
+                    self.set(x, y, Cell::Blocked);
                 }
             }
         }
@@ -74,20 +121,36 @@ impl Grid {
     /// Get 4-connected neighbors.
     pub fn neighbors4(&self, x: usize, y: usize) -> Vec<(usize, usize)> {
         let mut n = Vec::new();
-        if x > 0 && self.get(x - 1, y) == Cell::Free { n.push((x - 1, y)); }
-        if x + 1 < self.width && self.get(x + 1, y) == Cell::Free { n.push((x + 1, y)); }
-        if y > 0 && self.get(x, y - 1) == Cell::Free { n.push((x, y - 1)); }
-        if y + 1 < self.height && self.get(x, y + 1) == Cell::Free { n.push((x, y + 1)); }
+        if x > 0 && self.get(x - 1, y) == Cell::Free {
+            n.push((x - 1, y));
+        }
+        if x + 1 < self.width && self.get(x + 1, y) == Cell::Free {
+            n.push((x + 1, y));
+        }
+        if y > 0 && self.get(x, y - 1) == Cell::Free {
+            n.push((x, y - 1));
+        }
+        if y + 1 < self.height && self.get(x, y + 1) == Cell::Free {
+            n.push((x, y + 1));
+        }
         n
     }
 
-    /// Get 8-connected neighbors.
+    /// Get 8-connected neighbors. A diagonal step needs both cells beside it
+    /// free, so it never cuts a blocked corner.
     pub fn neighbors8(&self, x: usize, y: usize) -> Vec<(usize, usize)> {
         let mut n = self.neighbors4(x, y);
-        if x > 0 && y > 0 && self.get(x - 1, y - 1) == Cell::Free { n.push((x - 1, y - 1)); }
-        if x + 1 < self.width && y > 0 && self.get(x + 1, y - 1) == Cell::Free { n.push((x + 1, y - 1)); }
-        if x > 0 && y + 1 < self.height && self.get(x - 1, y + 1) == Cell::Free { n.push((x - 1, y + 1)); }
-        if x + 1 < self.width && y + 1 < self.height && self.get(x + 1, y + 1) == Cell::Free { n.push((x + 1, y + 1)); }
+        for (dx, dy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            let (Some(nx), Some(ny)) = (x.checked_add_signed(dx), y.checked_add_signed(dy)) else {
+                continue;
+            };
+            if [(nx, ny), (nx, y), (x, ny)]
+                .iter()
+                .all(|&(a, b)| self.get(a, b) == Cell::Free)
+            {
+                n.push((nx, ny));
+            }
+        }
         n
     }
 }
@@ -102,35 +165,47 @@ impl AStarPlanner {
         Self { allow_diagonal }
     }
 
-    /// Find path on grid from start to goal (in grid coordinates).
-    pub fn plan(&self, grid: &Grid, start: (usize, usize), goal: (usize, usize)) -> Option<Vec<(usize, usize)>> {
-        if grid.get(start.0, start.1) == Cell::Blocked || grid.get(goal.0, goal.1) == Cell::Blocked {
+    /// Find a shortest path on the grid from start to goal (in grid
+    /// coordinates). `None` if there is none, or either end is blocked or off
+    /// the grid.
+    pub fn plan(
+        &self,
+        grid: &Grid,
+        start: (usize, usize),
+        goal: (usize, usize),
+    ) -> Option<Vec<(usize, usize)>> {
+        if grid.get(start.0, start.1) == Cell::Blocked || grid.get(goal.0, goal.1) == Cell::Blocked
+        {
+            return None;
+        }
+        // `width` and `height` are public: reject a grid whose shape was changed.
+        let total = grid.width.checked_mul(grid.height)?;
+        if total != grid.cells.len() {
             return None;
         }
 
-        let total = grid.width * grid.height;
         let mut g_score = vec![f64::INFINITY; total];
-        let mut f_score = vec![f64::INFINITY; total];
         let mut came_from = vec![None; total];
         let mut closed = vec![false; total];
 
         let idx = |x: usize, y: usize| y * grid.width + x;
         let si = idx(start.0, start.1);
         g_score[si] = 0.0;
-        f_score[si] = heuristic(start, goal);
 
-        // Open set as simple vector (not optimal but correct)
-        let mut open = vec![si];
+        // Min-heap on the estimated total cost, kept as the bits of a
+        // non-negative float, which order the same way as the number.
+        let mut open = BinaryHeap::from([Reverse((heuristic(start, goal).to_bits(), si))]);
 
-        while let Some(&current) = open.iter().min_by(|&&a, &&b| f_score[a].partial_cmp(&f_score[b]).unwrap()) {
+        while let Some(Reverse((_, current))) = open.pop() {
+            if closed[current] {
+                continue;
+            }
             let cx = current % grid.width;
             let cy = current / grid.width;
 
             if cx == goal.0 && cy == goal.1 {
                 return Some(reconstruct(&came_from, current, grid.width));
             }
-
-            open.retain(|&x| x != current);
             closed[current] = true;
 
             let neighbors = if self.allow_diagonal {
@@ -141,31 +216,38 @@ impl AStarPlanner {
 
             for (nx, ny) in neighbors {
                 let ni = idx(nx, ny);
-                if closed[ni] { continue; }
+                if closed[ni] {
+                    continue;
+                }
 
-                let move_cost = if nx != cx && ny != cy { std::f64::consts::SQRT_2 } else { 1.0 };
+                let move_cost = if nx != cx && ny != cy {
+                    std::f64::consts::SQRT_2
+                } else {
+                    1.0
+                };
                 let tentative = g_score[current] + move_cost;
 
                 if tentative < g_score[ni] {
                     came_from[ni] = Some(current);
                     g_score[ni] = tentative;
-                    f_score[ni] = tentative + heuristic((nx, ny), goal);
-                    if !open.contains(&ni) {
-                        open.push(ni);
-                    }
+                    let f = tentative + heuristic((nx, ny), goal);
+                    open.push(Reverse((f.to_bits(), ni)));
                 }
             }
         }
         None
     }
 
-    /// Plan and return world coordinates.
+    /// Plan in world coordinates. The path runs from `start` through cell
+    /// centers to `goal`. `None` if either point is off the grid or there is no
+    /// path.
     pub fn plan_world(&self, grid: &Grid, start: &Point2D, goal: &Point2D) -> Option<Vec<Point2D>> {
-        let sg = grid.world_to_grid(start);
-        let gg = grid.world_to_grid(goal);
-        self.plan(grid, sg, gg).map(|path| {
-            path.iter().map(|&(x, y)| grid.grid_to_world(x, y)).collect()
-        })
+        let cells = self.plan(grid, grid.world_to_grid(start)?, grid.world_to_grid(goal)?)?;
+        let mut path = vec![*start];
+        path.extend(cells.iter().map(|&(x, y)| grid.grid_to_world(x, y)));
+        path.push(*goal);
+        path.dedup_by(|a, b| a.x == b.x && a.y == b.y);
+        Some(path)
     }
 }
 
@@ -192,7 +274,7 @@ mod tests {
 
     #[test]
     fn test_astar_empty_grid() {
-        let grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0));
+        let grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0)).unwrap();
         let planner = AStarPlanner::new(false);
         let path = planner.plan(&grid, (0, 0), (9, 9));
         assert!(path.is_some());
@@ -203,7 +285,7 @@ mod tests {
 
     #[test]
     fn test_astar_with_wall() {
-        let mut grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0));
+        let mut grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0)).unwrap();
         // Horizontal wall
         for x in 0..9 {
             grid.set(x, 5, Cell::Blocked);
@@ -220,7 +302,7 @@ mod tests {
 
     #[test]
     fn test_astar_blocked_goal() {
-        let mut grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0));
+        let mut grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0)).unwrap();
         grid.set(9, 9, Cell::Blocked);
         let planner = AStarPlanner::new(false);
         let path = planner.plan(&grid, (0, 0), (9, 9));
@@ -229,7 +311,7 @@ mod tests {
 
     #[test]
     fn test_astar_diagonal_shorter() {
-        let grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0));
+        let grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0)).unwrap();
         let planner4 = AStarPlanner::new(false);
         let planner8 = AStarPlanner::new(true);
         let p4 = planner4.plan(&grid, (0, 0), (5, 5)).unwrap();
@@ -240,17 +322,20 @@ mod tests {
 
     #[test]
     fn test_grid_obstacle_addition() {
-        let mut grid = Grid::new(20, 20, 0.5, Point2D::new(0.0, 0.0));
-        let obs = Obstacle::Circle { center: Point2D::new(5.0, 5.0), radius: 2.0 };
+        let mut grid = Grid::new(20, 20, 0.5, Point2D::new(0.0, 0.0)).unwrap();
+        let obs = Obstacle::Circle {
+            center: Point2D::new(5.0, 5.0),
+            radius: 2.0,
+        };
         grid.add_obstacles(&[obs]);
         // Center should be blocked
-        let (cx, cy) = grid.world_to_grid(&Point2D::new(5.0, 5.0));
+        let (cx, cy) = grid.world_to_grid(&Point2D::new(5.0, 5.0)).unwrap();
         assert_eq!(grid.get(cx, cy), Cell::Blocked);
     }
 
     #[test]
     fn test_astar_world_coordinates() {
-        let mut grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0));
+        let grid = Grid::new(10, 10, 1.0, Point2D::new(0.0, 0.0)).unwrap();
         let planner = AStarPlanner::new(false);
         let path = planner.plan_world(&grid, &Point2D::new(0.5, 0.5), &Point2D::new(9.5, 9.5));
         assert!(path.is_some());
