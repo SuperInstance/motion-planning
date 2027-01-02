@@ -16,6 +16,9 @@ The planners treat the robot as a point. Grow the obstacles by its radius first.
 
 See CHANGELOG.md and crates.io.
 
+The [demo](demo/) is a page where you draw walls and compare the three planners, and a short
+program to copy.
+
 ## License
 
 MIT
