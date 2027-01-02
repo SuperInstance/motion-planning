@@ -1,0 +1,22 @@
+[package]
+name = "robo-motion-planning-demo"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "The code behind the robo-motion-planning demo page"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+robo-motion-planning = { path = ".." }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+# Its own workspace, so the demo never affects the crate's build.
+[workspace]

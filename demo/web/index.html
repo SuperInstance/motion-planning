@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three ways across a room · robo-motion-planning</title>
+<meta name="description" content="Draw walls and compare three path planners. Runs the robo-motion-planning Rust crate in your browser.">
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f5;--panel:#fff;--ink:#15211f;--soft:#56645f;--line:#d3dbd7;--sea:#0b6b63;--warn:#9a3b12;--sel:#e3efec;--c1:#2a78d6;--c2:#eb6834;--c3:#1baf7a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1716;--panel:#16211f;--ink:#e6eeeb;--soft:#9db0aa;--line:#2b3a37;--sea:#5cc9bb;--warn:#f0a07a;--sel:#1e302d;--c1:#3987e5;--c2:#d95926;--c3:#199e70}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px;text-wrap:balance}
+h2{font-size:18px;margin:0 0 12px}
+p{max-width:65ch;margin:0 0 12px}
+a{color:var(--sea)}
+.soft{color:var(--soft)}
+label{display:block;font-size:14px}
+b,td,output{font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:32px;margin:0;accent-color:var(--sea)}
+input[type=range]:focus-visible{outline-offset:-2px}
+select,input[type=number]{font:inherit;min-height:44px;padding:0 8px;color:inherit;background:var(--panel);border:1px solid var(--soft);border-radius:6px}
+select{width:100%}
+button{font:inherit;min-height:44px;padding:0 16px;border:1px solid var(--sea);border-radius:6px;background:var(--sea);color:var(--bg);cursor:pointer}
+button.plain{background:none;color:var(--sea)}
+:focus-visible{outline:3px solid var(--sea);outline-offset:2px}
+.controls{display:grid;gap:12px 24px;align-items:end;margin:24px 0;padding:16px 0;border-block:1px solid var(--line)}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+.cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:32px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:10px 12px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{font-size:14px;font-weight:600;color:var(--soft)}
+td small,th small{display:block;color:var(--soft);font-weight:400}
+.key{display:inline-block;width:20px;height:0;border-top:4px solid;margin-right:8px;vertical-align:middle}
+.end{margin-top:32px}
+#error{color:var(--warn)}
+@media(max-width:800px){.cols{grid-template-columns:minmax(0,1fr)}.controls{grid-template-columns:1fr!important}}
+.controls{grid-template-columns:minmax(0,1fr) auto auto}
+#board{display:block;width:100%;height:auto;touch-action:none;background:var(--panel);border:1px solid var(--line);cursor:crosshair}
+#board .grid{stroke:var(--line);stroke-width:.03}
+#board .wall{fill:var(--soft)}
+#board .path{fill:none;stroke-width:.2;stroke-linejoin:round;stroke-linecap:round}
+#board .mark{fill:var(--ink)}
+#board .mark+text{fill:var(--panel);font:700 .6px system-ui,sans-serif;text-anchor:middle}
+#board .cursor{fill:none;stroke:var(--sea);stroke-width:.14;visibility:hidden}
+#board:focus-visible .cursor{visibility:visible}
+.none{color:var(--warn)}
+</style>
+</head>
+<body>
+<main>
+<h1>Three ways across a room</h1>
+<p>A robot has to get from S to G. Three planners look for a way, each with its own idea. Draw walls in the room, or drag S and G, and see which of them still manage.</p>
+<p id="error" role="alert"></p>
+<div class="controls">
+<label for="room">Room<select id="room"></select></label>
+<button id="again">Grow another random tree</button>
+<button id="clear" class="plain">Clear the walls</button>
+</div>
+<div class="cols">
+<section aria-labelledby="bh">
+<h2 id="bh">The room</h2>
+<svg id="board" viewBox="0 0 20 14" tabindex="0" role="application" aria-label="Room. Arrow keys move the cursor, space adds or removes a wall, S and G move the start and the goal." aria-describedby="keys"></svg>
+<p class="soft" id="keys" style="margin-top:12px">Drag to draw walls; drag over a wall to remove it. On a keyboard: arrow keys, then space for a wall, S for the start, G for the goal.</p>
+</section>
+<section aria-labelledby="ph">
+<h2 id="ph">The planners</h2>
+<table>
+<thead><tr><th scope="col">Planner</th><th scope="col">Path length</th></tr></thead>
+<tbody id="results" aria-live="polite"></tbody>
+</table>
+<p id="caption" style="margin-top:16px"></p>
+</section>
+</div>
+<h2 class="end">What is running</h2>
+<p>The Rust crate <a href="https://github.com/SuperInstance/motion-planning">robo-motion-planning</a>, compiled to WebAssembly. <a href="https://github.com/SuperInstance/motion-planning/blob/master/demo/src/lib.rs">The code that asks the three planners</a> is short enough to copy. The robot is a single point here; for a real one, make the walls thicker by its radius first.</p>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const svg = (tag, attrs, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+let wasm;
+// Sends one question to the Rust code and reads back the answer, both as JSON.
+function ask(question) {
+  const bytes = new TextEncoder().encode(JSON.stringify(question));
+  const p = wasm.room(bytes.length);
+  new Uint8Array(wasm.memory.buffer, p, bytes.length).set(bytes);
+  const r = wasm.run(p, bytes.length);
+  const n = new DataView(wasm.memory.buffer).getUint32(r, true);
+  const out = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, r + 4, n));
+  wasm.give_back(r, n + 4);
+  return JSON.parse(out);
+}
+const W = 20, H = 14;
+const ROOMS = {
+  "pillar": {"name": "A pillar in the way", "says": "All three get past. A* moves between cell centres in eight directions, so a straighter line can be shorter than its best. Move S down, level with G, and the forces balance and get stuck.",
+    "map": ["", "", "", "", "..S", "", ".........##", ".........##......G", ".........##", "", "", "", "", ""]},
+  "pocket": {"name": "A dead-end pocket", "says": "The forces pull straight at the goal, so they lead into the pocket and hold the robot there. The other two go round.",
+    "map": ["", "", "", "....#########", "............#", "............#", "............#", "..S.........#....G", "............#", "............#", "............#", "....#########", "", ""]},
+  "doors": {"name": "Two doorways", "says": "A narrow gap is hard for a random tree to hit, and the walls push the robot away from it. Grow a few trees and compare.",
+    "map": [".......#.....#", ".......#.....#", ".............#", ".......#.....#", ".......#.....#", ".......#.....#", ".......#.....#", "..S....#.....#...G", ".......#.....#", ".......#.....#", ".......#.....#", ".......#......", ".......#.....#", ".......#.....#"]},
+  "sealed": {"name": "No way through", "says": "A* has checked everything it can reach, so its answer is certain on this grid. The random tree only ran out of tries.",
+    "map": ["..........#", "..........#", "..........#", "..........#", "..........#", "..........#", "..........#", "..S.......#......G", "..........#", "..........#", "..........#", "..........#", "..........#", "..........#"]}
+};
+const PLANNERS = [
+  ['a_star', 'A*', 'the shortest way on the grid', 'var(--c1)'],
+  ['random_tree', 'Random tree', 'grows branches until one arrives', 'var(--c2)'],
+  ['potential_field', 'Forces', 'pulled by G, pushed by walls', 'var(--c3)'],
+];
+let walls, from, to, seed = 1, cursor = [10, 7], drag;
+const key = c => c[0] + ',' + c[1], same = (a, b) => key(a) === key(b);
+
+function load(name) {
+  walls = new Set();
+  ROOMS[name].map.forEach((row, y) => [...row].forEach((c, x) => {
+    if (c === '#') walls.add(key([x, y])); else if (c === 'S') from = [x, y]; else if (c === 'G') to = [x, y];
+  }));
+  $('caption').textContent = ROOMS[name].says;
+  draw();
+}
+function draw() {
+  const r = ask({ walls: [...walls].map(w => w.split(',').map(Number)), from, to, seed });
+  const b = $('board'); b.replaceChildren();
+  for (let x = 1; x < W; x++) b.append(svg('line', { class: 'grid', x1: x, x2: x, y1: 0, y2: H }));
+  for (let y = 1; y < H; y++) b.append(svg('line', { class: 'grid', x1: 0, x2: W, y1: y, y2: y }));
+  for (const w of walls) { const [x, y] = w.split(','); b.append(svg('rect', { class: 'wall', x, y, width: 1, height: 1 })); }
+  for (const [id, , , colour] of PLANNERS) {
+    const p = r[id].path ?? r[id].trail; if (!p) continue;
+    b.append(svg('polyline', { class: 'path', points: p.map(q => q.join()).join(' '), style: 'stroke:' + colour, ...(r[id].path ? {} : { 'stroke-dasharray': '.05 .4' }) }));
+    if (!r[id].path) { const [x, y] = p.at(-1); b.append(svg('path', { class: 'path', d: `M${x - .3} ${y - .3}l.6 .6m0 -.6l-.6 .6`, style: 'stroke:' + colour })); }
+  }
+  for (const [c, t] of [[from, 'S'], [to, 'G']]) b.append(svg('circle', { class: 'mark', cx: c[0] + .5, cy: c[1] + .5, r: .48 }), svg('text', { x: c[0] + .5, y: c[1] + .72 }, t));
+  b.append(svg('rect', { class: 'cursor', x: cursor[0], y: cursor[1], width: 1, height: 1 }));
+  $('results').replaceChildren(...PLANNERS.map(([id, name, idea, colour]) => {
+    const tr = el('tr'), th = el('th'), k = el('span', null, 'key'); th.scope = 'row'; k.style.color = colour;
+    th.append(k, name, el('small', idea));
+    const a = r[id], td = el('td', a.path ? a.length.toFixed(1) : 'no path', a.path ? '' : 'none');
+    if (!a.path) td.append(el('small', { a_star: 'there is none on this grid', random_tree: 'not found in ' + 5000 + ' tries', potential_field: a.trail?.length > 1 ? 'stuck at the cross' : 'cannot move' }[id]));
+    else if (id === 'random_tree') td.append(el('small', a.nodes + ' branch points grown'));
+    tr.append(th, td); return tr;
+  }));
+}
+function set(c, wall) { if (same(c, from) || same(c, to)) return; wall ? walls.add(key(c)) : walls.delete(key(c)); }
+function move(what, c) { if (walls.has(key(c)) || same(c, from) || same(c, to)) return; if (what === 'from') from = c; else to = c; }
+const edited = () => { $('caption').textContent = ''; draw(); };
+function at(e) {
+  const r = $('board').getBoundingClientRect();
+  return [Math.min(W - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * W))), Math.min(H - 1, Math.max(0, Math.floor((e.clientY - r.top) / r.height * H)))];
+}
+function stroke(a, b, f) { // every cell between two pointer events, so a fast drag leaves no gaps
+  const n = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), 1);
+  for (let i = 0; i <= n; i++) f([Math.round(a[0] + (b[0] - a[0]) * i / n), Math.round(a[1] + (b[1] - a[1]) * i / n)]);
+}
+$('board').onpointerdown = e => {
+  const c = at(e); $('board').setPointerCapture(e.pointerId);
+  drag = { last: c, what: same(c, from) ? 'from' : same(c, to) ? 'to' : walls.has(key(c)) ? 'rub' : 'wall' };
+  if (drag.what === 'wall' || drag.what === 'rub') { set(c, drag.what === 'wall'); edited(); }
+};
+$('board').onpointermove = e => {
+  if (!drag) return; const c = at(e); if (same(c, drag.last)) return;
+  if (drag.what === 'wall' || drag.what === 'rub') stroke(drag.last, c, q => set(q, drag.what === 'wall')); else move(drag.what, c);
+  drag.last = c; edited();
+};
+$('board').onpointerup = $('board').onpointercancel = () => { drag = null; };
+$('board').onkeydown = e => {
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (d) { cursor = [Math.min(W - 1, Math.max(0, cursor[0] + d[0])), Math.min(H - 1, Math.max(0, cursor[1] + d[1]))]; draw(); }
+  else if (k === ' ') { set(cursor, !walls.has(key(cursor))); edited(); }
+  else if (k === 's') { move('from', cursor); edited(); }
+  else if (k === 'g') { move('to', cursor); edited(); }
+  else return;
+  e.preventDefault();
+};
+$('room').oninput = () => load($('room').value);
+$('again').onclick = () => { seed++; draw(); };
+$('clear').onclick = () => { walls.clear(); edited(); };
+function start() {
+  $('room').append(...Object.entries(ROOMS).map(([id, r]) => { const o = el('option', r.name); o.value = id; return o; }));
+  $('room').value = 'pocket'; load('pocket');
+}
+try {
+  const code = await fetch('demo.wasm');
+  if (!code.ok) throw Error('demo.wasm');
+  wasm = (await WebAssembly.instantiate(await code.arrayBuffer())).instance.exports;
+  start();
+} catch (e) { $('error').textContent = 'The demo could not load. Reload the page to try again.'; console.error(e); }
+</script>
+</body>
+</html>
